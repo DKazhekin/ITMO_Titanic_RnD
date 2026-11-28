@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from src.data import PROJECT_ROOT, verify_checksum, write_atomic
+from src.data import HW1_ARTIFACTS_DIR, HW1_REPORTS_DIR, verify_checksum, write_atomic
 from src.experiment import load_run, read_json
 
 
@@ -104,8 +104,8 @@ def make_plots(artifacts_dir: Path, reports_dir: Path) -> list[Path]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--artifacts-dir", type=Path, default=PROJECT_ROOT / "artifacts/baseline")
-    parser.add_argument("--reports-dir", type=Path, default=PROJECT_ROOT / "reports")
+    parser.add_argument("--artifacts-dir", type=Path, default=HW1_ARTIFACTS_DIR)
+    parser.add_argument("--reports-dir", type=Path, default=HW1_REPORTS_DIR)
     args = parser.parse_args()
     make_plots(args.artifacts_dir, args.reports_dir)
 

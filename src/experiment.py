@@ -17,7 +17,10 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 import yaml
 
-from src.data import PROJECT_ROOT, load_config, read_table, verify_checksum, write_atomic
+from src.data import (
+    DEFAULT_DATA_CONFIG, DEFAULT_DATA_DIR, HW1_ARTIFACTS_DIR, HW1_REPORTS_DIR, PROJECT_ROOT,
+    load_config, read_table, verify_checksum, write_atomic,
+)
 from src.features import AgeMaleInteraction
 
 
@@ -214,9 +217,9 @@ def load_run(artifacts_dir: Path) -> dict:
 
 def stage_parser(description: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=description)
-    parser.add_argument("--config", type=Path, default=PROJECT_ROOT / "configs/baseline.yaml")
-    parser.add_argument("--data-config", type=Path, default=PROJECT_ROOT / "configs/data.yaml")
-    parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data/raw")
-    parser.add_argument("--artifacts-dir", type=Path, default=PROJECT_ROOT / "artifacts/baseline")
-    parser.add_argument("--reports-dir", type=Path, default=PROJECT_ROOT / "reports")
+    parser.add_argument("--config", type=Path, default=PROJECT_ROOT / "configs/hw1.yaml")
+    parser.add_argument("--data-config", type=Path, default=DEFAULT_DATA_CONFIG)
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
+    parser.add_argument("--artifacts-dir", type=Path, default=HW1_ARTIFACTS_DIR)
+    parser.add_argument("--reports-dir", type=Path, default=HW1_REPORTS_DIR)
     return parser

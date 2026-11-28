@@ -1,7 +1,11 @@
 """Protect interaction, threshold boundaries, fold weighting and local tracking."""
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 import io
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 
 import joblib
 import numpy as np
@@ -9,6 +13,7 @@ import pandas as pd
 import pytest
 from sklearn.metrics import balanced_accuracy_score
 
+from src import hw2, hw2_report, hw2_verify
 from src.experiment import build_pipeline, read_settings, write_csv
 from src.features import AgeMaleInteraction
 from src.hw2 import load_series, read_csv, read_hw2_settings, save_manifest, source_hashes, validation_metrics, versions
@@ -33,7 +38,7 @@ def test_interaction_imputes_raw_age_using_only_training_rows():
 
 
 def test_added_branch_preserves_original_features_and_serializes():
-    config = read_settings(ROOT / "configs/baseline.yaml")
+    config = read_settings(ROOT / "configs/hw1.yaml")
     frame = pd.DataFrame({
         "Age": [10.0, np.nan, 30.0, 60.0], "Fare": [1, 3, 5, 7],
         "SibSp": [0, 1, 0, 1], "Parch": [0, 0, 0, 0],
@@ -121,6 +126,115 @@ def test_series_rejects_changed_result_before_loading_models(tmp_path):
     (tmp_path / "model.joblib").write_bytes(b"changed")
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         load_series(tmp_path)
+
+
+@pytest.fixture
+def report_export_series(tmp_path, monkeypatch):
+    first = tmp_path / "series-a"
+    second = tmp_path / "series-b"
+    manifests = {}
+    for series in (first, second):
+        series.mkdir()
+        manifests[series] = {"series_id": series.name, "stage": "evaluated", "data_sha256": "data",
+                             "source_sha256": {}, "versions": {}, "mlflow_runs": {},
+                             "lock_sha256": "lock", "config": {}}
+        for name in ("experiments.csv", "comparisons.csv", "predictions.csv", "evaluation.json"):
+            (series / name).write_text(f"{series.name} {name}\n")
+
+    def render(series, manifest):
+        (series / "report.md").write_text(f"# {manifest['series_id']}\n")
+        figures = series / "figures"
+        figures.mkdir(exist_ok=True)
+        paths = [figures / name for name in ("thresholds.png", "comparisons.png", "confusion_matrices.png")]
+        for path in paths:
+            path.write_bytes(series.name.encode())
+        return paths
+
+    monkeypatch.setattr(hw2_report, "render_report", render)
+    monkeypatch.setattr(hw2, "load_series", manifests.__getitem__)
+    monkeypatch.setattr(hw2, "tracking_for", lambda _: SimpleNamespace(stage=lambda *_: nullcontext()))
+    return first, second, manifests
+
+
+def test_interrupted_report_export_cannot_keep_or_regain_passed_status(tmp_path, monkeypatch, report_export_series):
+    export = tmp_path / "export"
+    first, second, manifests = report_export_series
+    hw2.make_plots(first, export)
+    hw2.write_report_verification(export, manifests[first], {"series_id": first.name, "status": "passed"})
+
+    write_atomic = hw2.write_atomic
+
+    def interrupt_export(path, content):
+        if path == export / "experiments.csv":
+            raise OSError("Interrupted export")
+        write_atomic(path, content)
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(hw2, "write_atomic", interrupt_export)
+        with pytest.raises(OSError, match="Interrupted export"):
+            hw2.make_plots(second, export)
+
+    assert (export / "report.md").read_bytes() == (second / "report.md").read_bytes()
+    assert (export / "series.json").read_bytes() == (first / "series.json").read_bytes()
+    assert hw2.read_json(export / "verification.json")["status"] != "passed"
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        hw2_verify.verify(first, reports_dir=export)
+
+    hw2.make_plots(second, export)
+    exported_paths = {path.relative_to(export) for path in export.rglob("*") if path.is_file()}
+    assert len(exported_paths) == 10
+    assert all((export / path).read_bytes() == (second / path).read_bytes() for path in exported_paths)
+    hw2.check_report_export(export, manifests[second])
+    hw2.write_report_verification(export, manifests[second], {"series_id": second.name, "status": "passed"})
+    hw2.check_report_export(export, manifests[second])
+
+
+def test_report_export_waits_for_verification_status_commit(tmp_path, monkeypatch, report_export_series):
+    export = tmp_path / "export"
+    first, second, manifests = report_export_series
+    hw2.make_plots(first, export)
+    signing, release, attempting_export, copying = Event(), Event(), Event(), Event()
+    write_json = hw2.write_json
+    report_export_lock = hw2.report_export_lock
+
+    def observe_verification(path, value):
+        if path == export / "verification.json":
+            if value["status"] == "passed" and value["series_id"] == first.name:
+                signing.set()
+                assert release.wait(10)
+            if value["status"] == "not_run" and value["series_id"] == second.name:
+                copying.set()
+        write_json(path, value)
+
+    @contextmanager
+    def observe_lock(path):
+        if signing.is_set():
+            assert path == export.resolve()
+            attempting_export.set()
+        with report_export_lock(path):
+            yield
+
+    monkeypatch.setattr(hw2, "write_json", observe_verification)
+    monkeypatch.setattr(hw2, "report_export_lock", observe_lock)
+    result = {"series_id": first.name, "status": "passed"}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        verification = pool.submit(hw2.write_report_verification, export, manifests[first], result)
+        try:
+            assert signing.wait(10)
+            replacement = pool.submit(hw2.make_plots, second, first / ".." / export.name)
+            assert attempting_export.wait(10)
+            assert not copying.wait(0.2)
+        finally:
+            release.set()
+        verification.result(timeout=10)
+        replacement.result(timeout=10)
+
+    hw2.check_report_export(export, manifests[second])
+    status = hw2.read_json(export / "verification.json")
+    assert (status["series_id"], status["status"]) == (second.name, "not_run")
+    with pytest.raises(ValueError, match="different series"):
+        hw2.write_report_verification(export, manifests[first], result)
+    assert hw2.read_json(export / "verification.json") == status
 
 
 # MLflow 3.18 still uses SQLAlchemy's deprecated relationship loader.

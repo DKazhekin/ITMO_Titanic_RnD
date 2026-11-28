@@ -18,7 +18,7 @@ from src.train import fit_converged, select_candidate, summarize_candidate
 
 @pytest.fixture
 def config():
-    return read_settings(Path(__file__).resolve().parents[1] / "configs/baseline.yaml")
+    return read_settings(Path(__file__).resolve().parents[1] / "configs/hw1.yaml")
 
 
 @pytest.fixture

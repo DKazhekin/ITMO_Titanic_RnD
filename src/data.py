@@ -16,6 +16,10 @@ import yaml
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DATA_CONFIG = PROJECT_ROOT / "configs/data.yaml"
+DEFAULT_DATA_DIR = PROJECT_ROOT / "data/raw"
+HW1_ARTIFACTS_DIR = PROJECT_ROOT / "artifacts/hw1"
+HW1_REPORTS_DIR = HW1_ARTIFACTS_DIR / "report"
 FILE_NAMES = ("train.csv", "test.csv")
 INPUT_COLUMNS = (
     "PassengerId", "Pclass", "Name", "Sex", "Age", "SibSp", "Parch",
@@ -210,9 +214,9 @@ def prepare_data(config_path: Path, data_dir: Path, summary_path: Path) -> dict:
 def main() -> None:
     """Run source acquisition and descriptive checks from the command line."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=PROJECT_ROOT / "configs/data.yaml")
-    parser.add_argument("--data-dir", type=Path, default=PROJECT_ROOT / "data/raw")
-    parser.add_argument("--summary", type=Path, default=PROJECT_ROOT / "reports/data_summary.json")
+    parser.add_argument("--config", type=Path, default=DEFAULT_DATA_CONFIG)
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
+    parser.add_argument("--summary", type=Path, default=HW1_REPORTS_DIR / "data_summary.json")
     args = parser.parse_args()
     try:
         summary = prepare_data(args.config, args.data_dir, args.summary)

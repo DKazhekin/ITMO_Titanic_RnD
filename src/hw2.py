@@ -1,10 +1,10 @@
 """Run four controlled feature/threshold variants on the fixed Titanic split."""
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import importlib.metadata
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from uuid import uuid4
@@ -13,7 +13,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from src.data import PROJECT_ROOT, prepare_data, verify_checksum, write_atomic
+from src.data import DEFAULT_DATA_CONFIG, DEFAULT_DATA_DIR, PROJECT_ROOT, prepare_data, verify_checksum, write_atomic
 from src.experiment import (
     build_pipeline, digest, feature_frame, json_bytes, load_labeled, make_splits,
     read_json, read_settings, rows_by_id, runtime_versions, validate_splits, write_csv, write_json,
@@ -25,10 +25,12 @@ from src.train import fit_converged, model_bytes
 
 
 DEFAULT_CONFIG = PROJECT_ROOT / "configs/hw2.yaml"
-DEFAULT_DATA_CONFIG = PROJECT_ROOT / "configs/data.yaml"
-DEFAULT_DATA_DIR = PROJECT_ROOT / "data/raw"
 DEFAULT_RUNS_DIR = PROJECT_ROOT / "artifacts/hw2/runs"
-DEFAULT_REPORTS_DIR = PROJECT_ROOT / "reports/hw2"
+HW1_REFERENCE_DIR = PROJECT_ROOT / "reports/hw1"
+REPORT_FILES = (
+    "figures/thresholds.png", "figures/comparisons.png", "figures/confusion_matrices.png",
+    "report.md", "experiments.csv", "comparisons.csv", "predictions.csv", "evaluation.json", "series.json",
+)
 VARIANTS = [("baseline", False, False), ("interaction", True, False),
             ("threshold", False, True), ("full", True, True)]
 SCORE_NAMES = ("balanced_accuracy", "accuracy", "recall_0", "recall_1", "roc_auc")
@@ -36,7 +38,7 @@ SCORE_NAMES = ("balanced_accuracy", "accuracy", "recall_0", "recall_1", "roc_auc
 
 def read_hw2_settings(path: Path) -> dict:
     config = read_settings(path)
-    baseline = read_json(PROJECT_ROOT / "reports/run_summary.json")["config"]
+    baseline = read_json(HW1_REFERENCE_DIR / "run_summary.json")["config"]
     for key in ("seed", "features", "validation", "model", "bootstrap"):
         if config[key] != baseline[key]:
             raise ValueError(f"The controlled experiment must retain baseline {key}")
@@ -119,7 +121,7 @@ def record_failure(directory: Path, manifest: dict, stage: str, error: Exception
 def train(config_path: Path = DEFAULT_CONFIG, data_config: Path = DEFAULT_DATA_CONFIG,
           data_dir: Path = DEFAULT_DATA_DIR, runs_dir: Path = DEFAULT_RUNS_DIR) -> Path:
     config = read_hw2_settings(config_path)
-    reference = read_json(PROJECT_ROOT / "reports/run_summary.json")
+    reference = read_json(HW1_REFERENCE_DIR / "run_summary.json")
     if runtime_versions() != reference["versions"]:
         raise ValueError("Core runtime versions must match the original baseline")
     frame, data_sha = load_labeled(data_dir, data_config)
@@ -144,7 +146,7 @@ def train(config_path: Path = DEFAULT_CONFIG, data_config: Path = DEFAULT_DATA_C
     write_atomic(directory / "data_config.yaml", data_config.read_bytes())
     write_json(directory / "splits.json", splits)
     write_json(directory / "baseline_reference.json", reference)
-    write_json(directory / "baseline_metrics.json", read_json(PROJECT_ROOT / "reports/metrics.json"))
+    write_json(directory / "baseline_metrics.json", read_json(HW1_REFERENCE_DIR / "test_metrics.json"))
     save_manifest(directory, manifest)
     try:
         with tracking.stage(manifest["mlflow_runs"], "training"):
@@ -298,24 +300,65 @@ def evaluate(directory: Path) -> dict:
     return result
 
 
-def make_plots(directory: Path, reports_dir: Path = DEFAULT_REPORTS_DIR) -> list[Path]:
+def check_report_directory(directory: Path, reports_dir: Path) -> None:
+    if directory.is_relative_to(reports_dir) or reports_dir.is_relative_to(directory):
+        raise ValueError("The report export must be separate from the series directory")
+
+
+@contextmanager
+def report_export_lock(reports_dir: Path):
+    """Serialize changes to an export without holding the lock during calculations."""
+    lock_path = reports_dir.parent / f".{reports_dir.name}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the lock file so every process acquires the same file even after a failure.
+    with lock_path.open("a+b") as lock:
+        if sys.platform == "win32":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            yield
+
+
+def check_report_export(reports_dir: Path, manifest: dict) -> None:
+    exported = read_json(reports_dir / "series.json")
+    if exported["series_id"] != manifest["series_id"]:
+        raise ValueError("Report export belongs to a different series")
+    for name in REPORT_FILES:
+        path = reports_dir / name
+        verify_checksum(path.read_bytes(), manifest["files"][name], str(path))
+
+
+def write_report_verification(reports_dir: Path, manifest: dict, result: dict) -> None:
+    with report_export_lock(reports_dir):
+        check_report_export(reports_dir, manifest)
+        write_json(reports_dir / "verification.json", result)
+
+
+def make_plots(directory: Path, reports_dir: Path | None = None) -> list[Path]:
     from src.hw2_report import render_report
 
     directory = directory.resolve()
     manifest = load_series(directory)
     if manifest["stage"] not in ("evaluated", "complete"):
         raise ValueError("Plots require an evaluated series")
-    if reports_dir.resolve() == directory or reports_dir.resolve() in directory.parents:
-        raise ValueError("The report directory must not replace the series or its parents")
+    if reports_dir is not None:
+        reports_dir = reports_dir.resolve()
+        check_report_directory(directory, reports_dir)
     tracking = tracking_for(manifest)
+    pending_verification = {"status": "not_run", "series_id": manifest["series_id"], "repeat_checked": False}
     try:
         with tracking.stage(manifest["mlflow_runs"], "report"):
             paths = render_report(directory, manifest)
             manifest["stage"] = "complete"
-            reports_dir.mkdir(parents=True, exist_ok=True)
-            for name in ("report.md", "experiments.csv", "comparisons.csv", "predictions.csv", "evaluation.json"):
-                shutil.copyfile(directory / name, reports_dir / name)
-            shutil.copytree(directory / "figures", reports_dir / "figures", dirs_exist_ok=True)
             summary = {
                 "series_id": manifest["series_id"],
                 "data_sha256": manifest["data_sha256"], "source_sha256": manifest["source_sha256"],
@@ -323,19 +366,19 @@ def make_plots(directory: Path, reports_dir: Path = DEFAULT_REPORTS_DIR) -> list
                 "lock_sha256": manifest["lock_sha256"], "config": manifest["config"],
             }
             write_json(directory / "series.json", summary)
-            write_json(reports_dir / "series.json", summary)
-            pending_verification = {
-                "status": "not_run", "series_id": manifest["series_id"], "repeat_checked": False,
-            }
             write_json(directory / "verification.json", pending_verification)
-            write_json(reports_dir / "verification.json", pending_verification)
             save_manifest(directory, manifest)
             for run_id in manifest["mlflow_runs"].values():
                 tracking.log(run_id, directory=directory)
     except Exception as error:
         record_failure(directory, manifest, "report", error)
         raise
-    print(f"Report: {reports_dir / 'report.md'}", flush=True)
+    if reports_dir is not None:
+        with report_export_lock(reports_dir):
+            write_json(reports_dir / "verification.json", pending_verification)
+            for name in REPORT_FILES:
+                write_atomic(reports_dir / name, (directory / name).read_bytes())
+    print(f"Report: {(reports_dir or directory) / 'report.md'}", flush=True)
     return paths
 
 
@@ -349,19 +392,19 @@ def main() -> None:
         stage.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
         stage.add_argument("--runs-dir", type=Path, default=DEFAULT_RUNS_DIR)
         if command == "run":
-            stage.add_argument("--reports-dir", type=Path, default=DEFAULT_REPORTS_DIR)
+            stage.add_argument("--reports-dir", type=Path, help="Copy the report to an additional directory")
     for command in ("evaluate", "plots"):
         stage = sub.add_parser(command)
         stage.add_argument("--run-dir", type=Path, required=True)
         if command == "plots":
-            stage.add_argument("--reports-dir", type=Path, default=DEFAULT_REPORTS_DIR)
+            stage.add_argument("--reports-dir", type=Path, help="Copy the report to an additional directory")
     ui = sub.add_parser("ui")
     ui.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     ui.add_argument("--port", type=int, default=8080)
     check = sub.add_parser("verify")
     check.add_argument("--run-dir", type=Path, required=True)
     check.add_argument("--repeat-dir", type=Path)
-    check.add_argument("--reports-dir", type=Path, default=DEFAULT_REPORTS_DIR)
+    check.add_argument("--reports-dir", type=Path, help="Update verification in an export of this series")
     args = parser.parse_args()
     if args.command in ("run", "train"):
         if args.command == "run":

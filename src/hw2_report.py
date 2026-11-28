@@ -16,9 +16,9 @@ from src.plots import save_figure
 
 LABELS = {"baseline": "Исходный", "interaction": "+ взаимодействие",
           "threshold": "+ подбор порога", "full": "Оба изменения"}
-COMPARISONS = {"full_minus_baseline": "Полный − исходный",
-               "full_minus_interaction": "Вклад подбора порога",
-               "full_minus_threshold": "Вклад взаимодействия"}
+COMPARISON_SUMMARIES = {"full_minus_baseline": "Общий эффект двух изменений",
+                        "full_minus_interaction": "Вклад подбора порога",
+                        "full_minus_threshold": "Вклад взаимодействия"}
 
 
 def interpretation(row: dict) -> str:
@@ -34,6 +34,9 @@ def render_report(directory: Path, manifest: dict) -> list[Path]:
     evaluation = read_json(directory / "evaluation.json")
     metrics = evaluation["metrics"]
     comparisons = evaluation["comparisons"]
+    compared_variant_labels = [
+        LABELS[row["comparison"].removeprefix("full_minus_")] for row in comparisons
+    ]
     paths = []
 
     figure, axes = plt.subplots(1, 2, figsize=(12, 4.8), layout="constrained", sharey=True)
@@ -61,9 +64,10 @@ def render_report(directory: Path, manifest: dict) -> list[Path]:
         axis.annotate(f"{delta:+.2f} [{lower:+.2f}; {upper:+.2f}]", (delta, position),
                       xytext=(0, 13), textcoords="offset points", ha="center", fontsize=10)
     axis.axvline(0, color="#777777", linestyle=":")
-    axis.set(yticks=range(3), yticklabels=[COMPARISONS[r["comparison"]] for r in comparisons],
+    axis.set(yticks=range(len(comparisons)), yticklabels=compared_variant_labels,
              ylim=(-0.55, 2.6), xlabel="Разность сбалансированной точности, процентные пункты",
-             title="Три сравнения на итоговом тесте\nОтдельные 95%-е интервалы парного группового бутстрапа")
+             title="«Оба изменения» минус вариант слева\n"
+                   "95%-е интервалы на итоговом тесте")
     axis.invert_yaxis()
     axis.margins(x=0.2)
     axis.grid(axis="x", alpha=0.2)
@@ -138,14 +142,16 @@ def render_report(directory: Path, manifest: dict) -> list[Path]:
               "![Подбор порогов](figures/thresholds.png)", "", "## Общий эффект и две абляции", "",
               "В абляции порога сравниваются одна модель и одинаковые вероятности, меняется только порог. "
               "В абляции признака модель без взаимодействия обучается отдельно, "
-              "а её собственный порог выбирается тем же способом. Полная версия означает наличие "
-              "двух компонентов и не обязательно является лучшей.", "",
-              "| Сравнение | Разность, п.п. | 95%-й интервал, п.п. |",
+              "а её собственный порог выбирается тем же способом.", "",
+              "В каждой строке из сбалансированной точности варианта «Оба изменения» "
+              "вычитается сбалансированная точность варианта из первого столбца. "
+              "Разность и её 95%-й интервал приведены в процентных пунктах.", "",
+              "| Compared variant | Difference (percentage points) | 95% interval (percentage points) |",
               "| --- | ---: | ---: |"]
-    for row in comparisons:
-        lines.append(f"| {COMPARISONS[row['comparison']]} | {100 * row['delta_balanced_accuracy']:+.3f} "
+    for label, row in zip(compared_variant_labels, comparisons, strict=True):
+        lines.append(f"| {label} | {100 * row['delta_balanced_accuracy']:+.3f} "
                      f"| [{100 * row['lower']:+.3f}; {100 * row['upper']:+.3f}] |")
-    lines += ["", "П.п. — процентные пункты. Интервалы получены парным бутстрапом 136 билетных групп: "
+    lines += ["", "Интервалы получены парным бутстрапом 136 билетных групп: "
               "2000 повторов, выбор с возвращением, параметр случайности 42. "
               "В каждом повторе все варианты используют одни и те же выбранные группы со всеми "
               "пассажирами и кратностью выбора. Модели и пороги фиксированы. "
@@ -153,7 +159,7 @@ def render_report(directory: Path, manifest: dict) -> list[Path]:
               "Неопределённых повторов не было; такой повтор прерывает расчёт, а не удаляется.", "",
               "![Разности с интервалами](figures/comparisons.png)", "", "## Выводы", ""]
     for row in comparisons:
-        lines.append(f"- **{COMPARISONS[row['comparison']]}:** "
+        lines.append(f"- **{COMPARISON_SUMMARIES[row['comparison']]}:** "
                      f"{100 * row['delta_balanced_accuracy']:+.3f} процентного пункта. {interpretation(row)}")
     lines.append("")
     for key, label in (("interaction", "Добавление взаимодействия при пороге 0.5"),

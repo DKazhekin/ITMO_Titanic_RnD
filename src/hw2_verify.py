@@ -14,11 +14,19 @@ def require(condition, message: str) -> None:
 
 
 def verify(directory: Path, repeat_dir: Path | None = None, reports_dir: Path | None = None) -> dict:
-    from src.hw2 import load_series, read_csv, save_manifest, tracking_for
+    from src.hw2 import (
+        check_report_directory, check_report_export, load_series, read_csv, report_export_lock, save_manifest,
+        tracking_for, write_report_verification,
+    )
 
     directory = directory.resolve()
     manifest = load_series(directory)
     require(manifest["stage"] == "complete", "Verification requires a completed series")
+    if reports_dir is not None:
+        reports_dir = reports_dir.resolve()
+        check_report_directory(directory, reports_dir)
+        with report_export_lock(reports_dir):
+            check_report_export(reports_dir, manifest)
     training = read_json(directory / "training.json")
     evaluation = read_json(directory / "evaluation.json")
     splits = read_json(directory / "splits.json")
@@ -135,8 +143,6 @@ def verify(directory: Path, repeat_dir: Path | None = None, reports_dir: Path | 
     for run_id in manifest["mlflow_runs"].values():
         tracking.log(run_id, directory=directory)
     if reports_dir is not None:
-        exported = read_json(reports_dir / "series.json")
-        require(exported["series_id"] == manifest["series_id"], "Report export belongs to a different series")
-        write_json(reports_dir / "verification.json", result)
+        write_report_verification(reports_dir, manifest, result)
     print(f"Verified {candidates_checked} thresholds, three paired comparisons and {len(repeated_files)} repeated files.", flush=True)
     return result
