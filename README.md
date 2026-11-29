@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | [ДЗ1. Базовая модель и протокол оценки](reports/hw1/baseline_report.md) | Логистическая регрессия против постоянного предсказания большинства | `bash scripts/run_hw1.sh` |
 | [ДЗ2. Взаимодействие возраста и пола и подбор порога](reports/hw2/age_sex_and_threshold_report.md) | Четыре варианта исходной модели и вклад каждого изменения | `bash scripts/run_hw2.sh` |
+| [ДЗ3. Ошибки, устойчивость и ограничения](reports/hw3/validation_diagnostics_report.md) | Типы ошибок, оценки по полу и классу билета, чувствительность к разбиению и объёму обучения | `bash scripts/run_hw3.sh` |
 
 Перед запуском [подготовьте окружение](#воспроизведение).
 
@@ -201,6 +202,24 @@ scikit-learn. [Kaggle](https://www.kaggle.com/competitions/titanic),
 точности. Общее число ошибок уменьшилось с 31 до 29.
 [Предсказания четырёх вариантов](reports/hw2/test_predictions.csv).
 
+## Результаты ДЗ3
+
+Исходную логистическую регрессию из ДЗ2 проверили на 712 пассажирах
+выборки разработки. Средняя сбалансированная точность по пяти частям
+составила **0,7749**. Из 146 ошибок четыре повторяющихся типа охватили
+95. В третьем классе модель пропустила всех 44 выживших мужчин и
+предсказала выживание 41 из 54 погибших женщин.
+
+По всем классам модель распознала 12 из 91 выжившего мужчины и 13 из
+62 погибших женщин. Среди классов билета сбалансированная точность
+была выше всего во втором (0,8690) и ниже всего в третьем (0,6924).
+
+При пяти разбиениях тех же пассажиров размах средней метрики составил
+0,835 процентного пункта. На фиксированных проверочных частях сокращение
+обучающих выборок до 50% и 20% снизило среднюю метрику относительно
+полного объёма на 0,781 и 2,298 процентного пункта соответственно.
+[Полный отчёт ДЗ3 с примерами ошибок, таблицами и графиками](reports/hw3/validation_diagnostics_report.md).
+
 ## Ограничения
 
 - Один фиксированный тест и малые срезы ограничивают точность выводов.
@@ -211,6 +230,8 @@ scikit-learn. [Kaggle](https://www.kaggle.com/competitions/titanic),
 - Интервалы отражают состав тестовых билетных групп при фиксированных
   моделях и порогах. Результаты относятся к ретроспективной задаче и
   предсказательным связям в опубликованных исторических данных.
+- На проверочных данных ДЗ3 особенно низка полнота выживших мужчин и
+  погибших женщин. [Границы применимости и риски](reports/hw3/validation_diagnostics_report.md#ограничения).
 
 ## Воспроизведение
 
@@ -239,6 +260,7 @@ uv run --locked python -m pytest -q -W error
 ```bash
 bash scripts/run_hw1.sh
 bash scripts/run_hw2.sh
+bash scripts/run_hw3.sh
 ```
 
 Первый запуск загружает архив в `data/raw/` и проверяет его и исходные
@@ -249,6 +271,11 @@ bash scripts/run_hw2.sh
 [итоговыми метриками](reports/hw1/test_metrics.json). Комплект каждой
 новой серии ДЗ2 хранится в `artifacts/hw2/runs/<series_id>/`, история
 четырёх вариантов — в `artifacts/mlflow/`.
+
+ДЗ3 использует закреплённые исходные данные, настройки модели ДЗ2 и
+настройки проверок ДЗ3. Команда запускает расчёт через `uv run --locked`
+и сохраняет результаты в новой папке `artifacts/hw3/runs/<run_id>/`.
+[Входы и файлы результата](reports/hw3/validation_diagnostics_report.md#воспроизведение).
 
 Этапы ДЗ1 можно выполнить по отдельности:
 
@@ -297,8 +324,8 @@ bash scripts/run_hw2.sh --reports-dir artifacts/hw2/export_review
 тот же путь, чтобы обновить состояние выгрузки этой серии.
 
 Обычные запуски сохраняют материалы в `artifacts/`. Чтобы обновить
-публикацию, перенесите выбранные и проверенные рабочие файлы в `reports/hw1/`
-или `reports/hw2/`, обновите текст соответствующего отчёта и привяжите
+публикацию, перенесите выбранные и проверенные рабочие файлы в `reports/hw1/`,
+`reports/hw2/` или `reports/hw3/`, обновите текст соответствующего отчёта и привяжите
 сведения о проверке к выбранному запуску. Запись проверки ДЗ1 оформляется
 по результатам отдельной проверки, для ДЗ2 её пишет `verify`.
 
@@ -309,6 +336,8 @@ bash scripts/run_hw2.sh --reports-dir artifacts/hw2/export_review
 | ДЗ1, `figures/` | `confusion_matrix.png`, `probabilities.png`, `validation_curve.png` | `test_confusion_matrices.png`, `test_probability_distributions.png`, `validation_regularization_curve.png` |
 | ДЗ2 | `comparisons.csv`, `evaluation.json`, `predictions.csv` | `test_comparisons.csv`, `test_metrics.json`, `test_predictions.csv` |
 | ДЗ2, `figures/` | `comparisons.png`, `confusion_matrices.png`, `thresholds.png` | `test_comparison_intervals.png`, `test_confusion_matrices.png`, `validation_threshold_selection.png` |
+| ДЗ3 | `validation_error_examples.csv`, `validation_slice_metrics.csv`, `robustness_metrics.csv` | Имена сохранены |
+| ДЗ3, `figures/` | `validation_confusion_matrix.png`, `split_robustness.png`, `training_size_robustness.png` | Имена сохранены |
 
 Сводки ДЗ1 (`data_summary.json`, `run_summary.json`, `split_summary.json`) и
 записи ДЗ2 (`experiments.csv`, `series.json`, `verification.json`) сохраняют
@@ -321,19 +350,22 @@ bash scripts/run_hw2.sh --reports-dir artifacts/hw2/export_review
 ## Структура проекта
 
 ```text
-configs/               Источник данных и настройки обоих заданий
-scripts/               run_hw1.sh и run_hw2.sh
+configs/               Источник данных и настройки заданий
+scripts/               run_hw1.sh, run_hw2.sh и run_hw3.sh
 src/                   Загрузка, обучение, оценка и отчёты
 tests/                 Автоматические проверки
 reports/
   hw1/                 Опубликованный отчёт, таблицы и рисунки ДЗ1
   hw2/                 Опубликованный отчёт, таблицы и рисунки ДЗ2
+  hw3/                 Опубликованный отчёт, таблицы и рисунки ДЗ3
 data/raw/              Локальные исходные данные
 artifacts/
   hw1/report/          Рабочие материалы ДЗ1
   hw2/runs/            Рабочие серии ДЗ2
+  hw3/runs/            Рабочие серии ДЗ3
   mlflow/              Локальная история вариантов ДЗ2
 ```
 
 [Условие ДЗ1](https://github.com/PikaChuChuMF/RnD-ML-Course-2026-2/blob/main/HW_1/HomeWork_1.md) ·
-[Условие ДЗ2](https://github.com/PikaChuChuMF/RnD-ML-Course-2026-2/blob/main/HW_2/HomeWork_2.md)
+[Условие ДЗ2](https://github.com/PikaChuChuMF/RnD-ML-Course-2026-2/blob/main/HW_2/HomeWork_2.md) ·
+[Условие ДЗ3](https://github.com/PikaChuChuMF/RnD-ML-Course-2026-2/blob/main/HW_3/HomeWork_3.md)

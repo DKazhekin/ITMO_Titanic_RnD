@@ -147,6 +147,19 @@ def validate_splits(frame: pd.DataFrame, splits: dict) -> None:
         raise ValueError("Each development passenger needs exactly one inner validation prediction")
 
 
+def make_inner_folds(development: pd.DataFrame, n_splits: int, seed: int) -> list[dict]:
+    """Split development passengers while keeping each ticket group together."""
+    inner = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    return [
+        {"fold": number,
+         "train_ids": development.iloc[train]["PassengerId"].astype(int).tolist(),
+         "validation_ids": development.iloc[val]["PassengerId"].astype(int).tolist()}
+        for number, (train, val) in enumerate(inner.split(
+            development, development["Survived"].astype(int), development["Ticket"],
+        ))
+    ]
+
+
 def make_splits(frame: pd.DataFrame, config: dict) -> dict:
     """Fix one outer test fold, then split the remaining rows afresh."""
     validation = config["validation"]
@@ -156,20 +169,10 @@ def make_splits(frame: pd.DataFrame, config: dict) -> dict:
     outer_folds = list(outer.split(frame, frame["Survived"].astype(int), frame["Ticket"]))
     train_index, test_index = outer_folds[validation["test_fold"]]
     development = frame.iloc[train_index]
-    inner = StratifiedGroupKFold(
-        n_splits=validation["inner_splits"], shuffle=True, random_state=config["seed"],
-    )
     splits = {
         "development_ids": development["PassengerId"].astype(int).tolist(),
         "test_ids": frame.iloc[test_index]["PassengerId"].astype(int).tolist(),
-        "inner_folds": [
-            {"fold": number,
-             "train_ids": development.iloc[train]["PassengerId"].astype(int).tolist(),
-             "validation_ids": development.iloc[val]["PassengerId"].astype(int).tolist()}
-            for number, (train, val) in enumerate(inner.split(
-                development, development["Survived"].astype(int), development["Ticket"],
-            ))
-        ],
+        "inner_folds": make_inner_folds(development, validation["inner_splits"], config["seed"]),
     }
     validate_splits(frame, splits)
     return splits

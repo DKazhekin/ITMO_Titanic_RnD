@@ -1,0 +1,3 @@
+split_seeds: [42, 43, 44, 45, 46]
+training_seeds: [101, 102, 103]
+training_fractions: [1.0, 0.5, 0.2]

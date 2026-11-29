@@ -1,0 +1,5 @@
+error_type,rule,error_count,actual_class_count,PassengerId,Ticket,fold,Survived,prediction,probability,Sex,Pclass,Age,Fare,SibSp,Parch,Embarked
+third_class_female_deaths,Sex = female; Pclass = 3; Survived = 0; prediction = 1,41,54,15,350406,2,0,1,0.73283658810208696,female,3,14,7.8541999999999996,0,0,S
+third_class_male_survivors,Sex = male; Pclass = 3; Survived = 1; prediction = 0,44,44,128,C 17369,2,1,0,0.13640305699884497,male,3,24,7.1417000000000002,0,0,S
+second_or_third_class_boy_survivors,"Sex = male; Pclass in {2, 3}; recorded Age < 16; Survived = 1; prediction = 0",14,15,79,248738,2,1,0,0.2527101351685675,male,2,0.83330000000000004,29,0,2,S
+high_fare_first_class_male_deaths,Sex = male; Pclass = 1; recorded Fare >= 100; Survived = 0; prediction = 1,5,11,374,PC 17760,3,0,1,0.73328938773658725,male,1,22,135.63329999999999,0,0,C
